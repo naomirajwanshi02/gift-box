@@ -1,11 +1,12 @@
 import { GiftScene, THEMES, themeOf, paintFront, PEN, PEN_W, makeThumbs } from './scene.js';
 import { FILLS, drawSketch } from './sketch.js';
 import { CHARS, setFinish } from './chars.js';
+import { THREADS, GLITTER, STICKERS, PATTERNS, stickerImage, cleanWord } from './decor.js';
 import { packCard, unpackCard, blobToAudio, Recorder, MAX_SECONDS } from './share.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const scene = new GiftScene($('#c'));
-let card = { bs: 'clay', fn: 'clay', ch: 'dino', th: 'every', bx: THEMES[0].boxes[0], rb: THEMES[0].ribbons[0], st: [], sk: [], sf: 0, to: '', fr: '', m: '' };
+const scene = new GiftScene($('#c')); if (/[?&]debug/.test(location.search)) window.__gs = scene;
+let card = { bs: 'clay', fn: 'clay', ch: 'dino', th: 'every', bx: THEMES[0].boxes[0], rb: THEMES[0].ribbons[0], st: [], dc: [], sk: [], sf: 0, to: '', fr: '', m: '' };
 let voiceReset = () => { };
 let voice = null;          // { blob, k, bytes } while making;  { blob } while viewing
 let viewing = false;
@@ -14,7 +15,7 @@ let viewing = false;
 function applyTheme() {
   const T = themeOf(card.th);
   document.body.style.setProperty('--bg1', T.bg[0]); document.body.style.setProperty('--bg2', T.bg[1]); document.body.style.setProperty('--sink', T.ink);
-  setFinish(card.fn); scene.setBoxStyle(card.bs || 'clay'); scene.setTheme(card.th); scene.setBox({ box: card.bx, rib: card.rb, strokes: card.st }); scene.setCharacter(card.ch, card.sk, FILLS[card.sf || 0]);
+  setFinish(card.fn); scene.setBoxStyle(card.bs || 'clay'); scene.setTheme(card.th); scene.setBox({ box: card.bx, rib: card.rb, strokes: card.st, decor: card.dc || [] }); scene.setCharacter(card.ch, card.sk, FILLS[card.sf || 0]);
 }
 
 /* ---------- the voice + lip movement ---------- */
@@ -110,6 +111,7 @@ function buildMaker() {
   $$('#tabs button').forEach(b => b.addEventListener('click', () => {
     $$('#tabs button').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + b.dataset.tab));
     if (b.dataset.tab === 'send') updateLink();
+    setDecorating(b.dataset.tab === 'draw');
   }));
   // characters: each style has its own cast (small pictures are drawn once, in 3D, so they look like the real thing)
   const grid = $('#chars'), styleBox = $('#styles'), STYLES = [['clay', 'Clay'], ['glass', 'Glass'], ['fluffy', 'Fluffy']];
@@ -166,18 +168,80 @@ function buildMaker() {
     cv.addEventListener('pointerup', () => { down = false; }); cv.addEventListener('pointercancel', () => { down = false; });
   }
 
-  // drawing pad
-  const pad = $('#pad'), px = pad.getContext('2d'); let pen = 0, size = 1, cur = null, pts = 0;
-  window.drawPad = () => paintFront(px, card.bx, themeOf(card.th), card.st); const drawPad = window.drawPad; drawPad();
-  const pens = $('#pens'); PEN.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'sw' + (i ? '' : ' on'); b.style.background = c; b.onclick = () => { pen = i; $$('.sw', pens).forEach((x, j) => x.classList.toggle('on', j === i)); }; pens.append(b); });
+  // the front of the box: pen, cross stitch, stickers and glitter. Works on the pad below, and right on the 3D box too
+  const pad = $('#pad'), px = pad.getContext('2d'); let tool = 'pen', pen = 0, size = 1, thread = 0, glit = 0, stk = 0, cur = null, pts = 0;
+  const hist = [];   // which list each addition went into, so Undo takes back the very last thing
+  window.drawPad = () => paintFront(px, card.bx, themeOf(card.th), card.st, card.dc); const drawPad = window.drawPad; drawPad();
+  const sync = () => { scene.setBox({ strokes: card.st, decor: card.dc }); drawPad(); };
+  const swRow = (el, cols, get, set) => {
+    el.innerHTML = '';
+    cols.forEach((c, i) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'sw' + (i === get() ? ' on' : '');
+      b.style.background = c === 'holo' ? 'conic-gradient(#ff9ad5,#ffe07a,#8ff0c2,#8fc8ff,#c49bff,#ff9ad5)' : c;
+      if (el.id === 'glitters') b.classList.add('glit');
+      b.setAttribute('aria-label', c); b.onclick = () => { set(i); $$('button', el).forEach((x, j) => x.classList.toggle('on', j === i)); }; el.append(b);
+    });
+  };
+  swRow($('#pens'), PEN, () => pen, i => { pen = i; });
+  swRow($('#threads'), THREADS, () => thread, i => { thread = i; });
+  swRow($('#glitters'), GLITTER, () => glit, i => { glit = i; });
   const sizes = $('#sizes'); PEN_W.forEach((w, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'sz' + (i === 1 ? ' on' : ''); b.innerHTML = `<i style="width:${4 + i * 4}px;height:${4 + i * 4}px"></i>`; b.onclick = () => { size = i; $$('.sz', sizes).forEach((x, j) => x.classList.toggle('on', j === i)); }; sizes.append(b); });
-  const pos = e => { const r = pad.getBoundingClientRect(); return [Math.max(0, Math.min(255, Math.round((e.clientX - r.left) / r.width * 255))), Math.max(0, Math.min(159, Math.round((e.clientY - r.top) / r.height * 159)))]; };
-  const sync = () => { scene.setBox({ strokes: card.st }); drawPad(); };
-  pad.addEventListener('pointerdown', e => { if (pts > 1600) return; pad.setPointerCapture(e.pointerId); const [x, y] = pos(e); cur = [pen, size, x, y]; card.st.push(cur); pts++; sync(); });
-  pad.addEventListener('pointermove', e => { if (!cur) return; const [x, y] = pos(e), n = cur.length; if (Math.abs(x - cur[n - 2]) + Math.abs(y - cur[n - 1]) < 2) return; cur.push(x, y); pts++; sync(); });
-  const end = () => { cur = null; }; pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
-  $('#undo').onclick = () => { const s = card.st.pop(); if (s) pts -= (s.length - 2) / 2; sync(); };
-  $('#clear').onclick = () => { card.st = []; pts = 0; sync(); };
+  const stEl = $('#stickers');
+  STICKERS.forEach((id, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'stk' + (i ? '' : ' on'); b.setAttribute('aria-label', id);
+    const im = new Image(); im.alt = ''; im.src = stickerImage(id, 64).toDataURL(); b.append(im);
+    b.onclick = () => { stk = i; $$('.stk', stEl).forEach((x, j) => x.classList.toggle('on', j === i)); }; stEl.append(b);
+  });
+  const pats = $('#stitchPats'); const markPats = () => $$('.chip', pats).forEach(x => x.classList.toggle('on', card.dc.some(d => d[0] === 'p' && d[2] === x.dataset.id)));
+  PATTERNS.forEach(([id, name]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.id = id; b.textContent = name;
+    b.onclick = () => {
+      const at = card.dc.findIndex(d => d[0] === 'p' && d[2] === id);
+      if (at >= 0) card.dc.splice(at, 1); else { card.dc.push(['p', thread, id]); hist.push('dc'); }
+      markPats(); sync();
+    };
+    pats.append(b);
+  });
+  const NOTES = {
+    pen: 'Draw here, or right on the box up there.',
+    stitch: 'Type a word and stitch it, or tap the box or the pad to stitch it right there. Drag to move it.',
+    sticker: 'Pick a sticker, then tap the box (or the pad) to stick it on. Drag to move it.',
+    glitter: 'Glide your finger or mouse over the box to sprinkle glitter.',
+  };
+  const TOOLS = [['pen', 'Pen'], ['stitch', 'Cross-stitch'], ['sticker', 'Stickers'], ['glitter', 'Glitter']], tEl = $('#decoTools');
+  const setTool = id => {
+    tool = id; $$('.chip', tEl).forEach(x => x.classList.toggle('on', x.dataset.id === id));
+    ['stitch', 'sticker', 'glitter'].forEach(k => { $('#opt-' + k).hidden = k !== id; });
+    $('#pens').hidden = id !== 'pen'; sizes.hidden = id === 'stitch'; $('#decoNote').textContent = NOTES[id];
+  };
+  TOOLS.forEach(([id, name]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.id = id; b.textContent = name; b.onclick = () => setTool(id); tEl.append(b); });
+  setTool('pen');
+  const placeWord = (x, y) => { const w = cleanWord($('#stitchText').value); if (!w) { $('#stitchText').focus(); return null; } const it = ['t', thread, x, y, w]; card.dc.push(it); hist.push('dc'); return it; };
+  $('#stitchAdd').onclick = () => { if (placeWord(128, 80)) sync(); };
+  // one handler for both surfaces: x, y on the 255 x 159 grid
+  const clampP = ([x, y]) => [Math.max(0, Math.min(255, Math.round(x))), Math.max(0, Math.min(159, Math.round(y)))];
+  function act(p, phase) {
+    if (phase === 'up') { cur = null; return; }
+    const [x, y] = clampP(p);
+    if (phase === 'down') {
+      if (pts > 2400) return;
+      if (tool === 'pen') { cur = [pen, size, x, y]; card.st.push(cur); hist.push('st'); }
+      else if (tool === 'glitter') { cur = ['g', glit, size, x, y]; card.dc.push(cur); hist.push('dc'); }
+      else if (tool === 'sticker') { cur = ['s', stk, x, y, Math.round((Math.random() - .5) * 5), size]; card.dc.push(cur); hist.push('dc'); }
+      else if (tool === 'stitch') cur = placeWord(x, y);
+      pts++; sync(); return;
+    }
+    if (!cur) return;
+    if (tool === 'sticker' || tool === 'stitch') { cur[2] = x; cur[3] = y; sync(); return; }   // drag it into place
+    const n = cur.length; if (Math.abs(x - cur[n - 2]) + Math.abs(y - cur[n - 1]) < 2) return; cur.push(x, y); pts++; sync();
+  }
+  const pos = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 255, (e.clientY - r.top) / r.height * 159]; };
+  pad.addEventListener('pointerdown', e => { try { pad.setPointerCapture(e.pointerId); } catch (err) { } act(pos(e), 'down'); });
+  pad.addEventListener('pointermove', e => { if (cur) act(pos(e), 'move'); });
+  const end = () => act(null, 'up'); pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
+  window.setDecorating = on => { scene.onPaint = on ? act : null; $('#c').style.touchAction = on ? 'none' : ''; if (on && scene.state !== 'closed') closeIt(); };
+  $('#undo').onclick = () => { const k = hist.pop() || (card.dc.length ? 'dc' : 'st'); const s = card[k].pop(); if (s && k === 'st') pts -= (s.length - 2) / 2; markPats(); sync(); };
+  $('#clear').onclick = () => { card.st = []; card.dc = []; hist.length = 0; pts = 0; markPats(); sync(); };
 
   // words
   $('#to').oninput = e => { card.to = e.target.value.trim(); }; $('#from').oninput = e => { card.fr = e.target.value.trim(); };
@@ -207,6 +271,7 @@ function buildMaker() {
     if (card.bs && card.bs !== 'clay') c.bs = card.bs;
     if (card.ch === 'sketch') { c.sk = shrunk ? thin(card.sk) : card.sk; c.sf = card.sf; }
     if (card.st.length) c.st = shrunk ? thin(card.st) : card.st;
+    if (card.dc.length) c.dc = shrunk ? card.dc.map(d => d[0] === 'g' ? [d[0], ...thin([d.slice(1)])[0]] : d) : card.dc;
     if (card.to) c.to = card.to; if (card.fr) c.fr = card.fr;
     const v = shrunk && voiceSmall ? voiceSmall : voice;
     return location.href.split('#')[0] + '#' + packCard(c, v && v.bytes ? { k: v.k, bytes: v.bytes } : null);
@@ -247,6 +312,7 @@ function buildSketch(mark) {
   $('#skMake').onclick = () => { if (!card.sk.length) { $('#skNote').textContent = 'Draw something first — a face, a monster, anything.'; return; } $('#skNote').textContent = ''; card.ch = 'sketch'; scene.setCharacter('sketch', card.sk, FILLS[card.sf]); mark(); closeIt(); openIt(); };
 }
 const updateLink = () => window.updateLink && window.updateLink();
+const setDecorating = on => window.setDecorating && window.setDecorating(on);
 
 if (!startViewer()) { buildMaker(); applyTheme(); }
 

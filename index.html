@@ -70,6 +70,16 @@
 
       <div class="pane" id="pane-draw">
         <h2>Scribble on the front</h2>
+        <div class="chips" id="decoTools"></div>
+        <div class="deco-opt" id="opt-stitch" hidden>
+          <div class="row stitchrow"><label>Stitch a word<input id="stitchText" maxlength="16" placeholder="hello" autocomplete="off"></label><button class="btn small" id="stitchAdd" type="button">Stitch it</button></div>
+          <div class="swatches" id="threads"></div>
+          <p class="note">Patterns</p>
+          <div class="chips" id="stitchPats"></div>
+        </div>
+        <div class="deco-opt" id="opt-sticker" hidden><div class="stickers" id="stickers"></div></div>
+        <div class="deco-opt" id="opt-glitter" hidden><div class="swatches" id="glitters"></div></div>
+        <p class="note" id="decoNote"></p>
         <div class="taped"><canvas id="pad" width="512" height="320"></canvas></div>
         <div class="tools">
           <div class="swatches" id="pens"></div>

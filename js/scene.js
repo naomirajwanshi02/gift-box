@@ -1,5 +1,6 @@
 // The gift box scene: a soft clay box, a lid on a spring, a character that pops out, and floating beads for each season.
 import * as THREE from 'three';
+import { drawDecor, paintShine } from './decor.js';
 import { CHARS, SMALL, spriteUrl, setUploader, buildCharacter, blobShadow, animateCharacter, makeEnv, clay, FINISH, finishMat, addFur } from './chars.js';
 import { buildSketchCharacter, animateSketch } from './sketch.js';
 
@@ -34,9 +35,10 @@ const lerp = (a, b, t) => a + (b - a) * t;
 class Spring { constructor(x = 0, k = 120, d = 9) { this.x = x; this.v = 0; this.t = x; this.k = k; this.d = d; } step(dt) { const n = Math.ceil(dt / .004); const h = dt / n; for (let i = 0; i < n; i++) { this.v += (-this.k * (this.x - this.t) - this.d * this.v) * h; this.x += this.v * h; } return this.x; } }
 
 // pattern on the front of the box, drawn on a small canvas
-export function paintFront(ctx, boxCol, theme, strokes) {
+export function paintFront(ctx, boxCol, theme, strokes, decor) {
+  const FW = ctx.canvas.width, FH = ctx.canvas.height;
   ctx.clearRect(0, 0, FW, FH); ctx.fillStyle = boxCol; ctx.fillRect(0, 0, FW, FH);
-  ctx.save(); ctx.globalAlpha = .28; ctx.fillStyle = theme.ink; ctx.strokeStyle = theme.ink; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.save(); ctx.scale(FW / 512, FH / 320); ctx.globalAlpha = .28; ctx.fillStyle = theme.ink; ctx.strokeStyle = theme.ink; ctx.lineWidth = 4; ctx.lineCap = 'round';
   for (let i = 0; i < 18; i++) {
     const x = ((i * 97) % 11) * 50 + 24 + (i % 2) * 20, y = ((i * 53) % 7) * 48 + 22, r = 8 + (i % 3) * 3;
     if (theme.pat === 'dots') { ctx.beginPath(); ctx.arc(x, y, r * .7, 0, 7); ctx.fill(); }
@@ -47,12 +49,13 @@ export function paintFront(ctx, boxCol, theme, strokes) {
   ctx.restore();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const s of strokes || []) {
-    const [c, w, ...p] = s; ctx.strokeStyle = PEN[c] || PEN[0]; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = PEN_W[w] || 6;
+    const [c, w, ...p] = s; ctx.strokeStyle = PEN[c] || PEN[0]; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = (PEN_W[w] || 6) * FW / 512;
     const sx = FW / 255, sy = FH / 159;
     ctx.beginPath();
     for (let i = 0; i < p.length; i += 2) { const x = p[i] * sx, y = p[i + 1] * sy; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
     if (p.length <= 2) { ctx.arc(p[0] * sx, p[1] * sy, ctx.lineWidth / 2, 0, 7); ctx.fill(); } else ctx.stroke();
   }
+  drawDecor(ctx, decor);
 }
 
 const D = new THREE.Object3D();   // a scratch object for placing many little shapes at once
@@ -84,13 +87,22 @@ export class GiftScene {
     this.state = 'closed'; this.t = 0; this.talk = 0; this.wave = 0; this.talkFn = null; this.openT = 0;
     this.lid = new Spring(0, 90, 8); this.rise = new Spring(0, 70, 7); this.squash = new Spring(0, 220, 12); this.spin = new Spring(0, 40, 6);
     this.fx = null; this.burst = null;
-    this.boxStyle = 'clay'; this.theme = THEMES[0]; this.boxCol = THEMES[0].boxes[0]; this.ribCol = THEMES[0].ribbons[0]; this.strokes = [];
+    this.boxStyle = 'clay'; this.theme = THEMES[0]; this.boxCol = THEMES[0].boxes[0]; this.ribCol = THEMES[0].ribbons[0]; this.strokes = []; this.decor = [];
     this.buildBox(); this.setCharacter(CHARS[0].id); this.setTheme('every');
     this.fit(); addEventListener('resize', () => this.fit());
     this.last = performance.now(); this.running = true;
     const loop = now => { if (!this.running) return; const dt = Math.min(.05, (now - this.last) / 1000); this.last = now; this.update(dt); this.r.render(this.scene, this.cam); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
-    canvas.addEventListener('pointerdown', () => { if (this.onTap) this.onTap(); });
+    // while decorating, a finger or mouse on the front of the box paints on it; anywhere else (or otherwise) a tap opens the box
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    const hit = e => { const r = canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, this.cam); const h = ray.intersectObject(this.front)[0]; return h && h.uv ? [h.uv.x * 255, (1 - h.uv.y) * 159] : null; };
+    canvas.addEventListener('pointerdown', e => {
+      if (this.onPaint && this.state === 'closed') { const p = hit(e); if (p) { this.painting = true; try { canvas.setPointerCapture(e.pointerId); } catch (err) { } this.onPaint(p, 'down'); return; } }
+      if (this.onTap) this.onTap();
+    });
+    canvas.addEventListener('pointermove', e => { if (this.painting) { const p = hit(e); if (p) this.onPaint(p, 'move'); } });
+    const up = () => { if (this.painting) { this.painting = false; this.onPaint && this.onPaint(null, 'up'); } };
+    canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
   }
 
   fit() {
@@ -106,9 +118,10 @@ export class GiftScene {
     this.bodyM = softBox(W, 1.5, this.boxCol, BEV, .36, st); this.bodyM.position.y = BEV; g.add(this.bodyM);
     this.innerM = new THREE.Mesh(new THREE.ShapeGeometry(roundedShape(2.05, .3)), st === 'glass' ? finishMat('glass', darker(this.boxCol, .8)) : clay(darker(this.boxCol, .62)));
     this.innerM.rotation.x = -Math.PI / 2; this.innerM.position.y = H + .006; this.innerM.receiveShadow = true; g.add(this.innerM);
-    this.frontTex = new THREE.CanvasTexture(Object.assign(document.createElement('canvas'), { width: FW, height: FH }));
-    this.frontTex.colorSpace = THREE.SRGBColorSpace; this.frontTex.anisotropy = 4;
-    const fr = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.25), new THREE.MeshStandardMaterial({ map: this.frontTex, roughness: .72 }));
+    const cv = () => Object.assign(document.createElement('canvas'), { width: FW * 2, height: FH * 2 });
+    this.frontTex = new THREE.CanvasTexture(cv()); this.frontTex.colorSpace = THREE.SRGBColorSpace; this.frontTex.anisotropy = 8;
+    this.shineTex = new THREE.CanvasTexture(cv()); this.shineTex.anisotropy = 8;   // green: how rough, blue: how metal (glitter glints, stickers are glossy)
+    const fr = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.25), new THREE.MeshStandardMaterial({ map: this.frontTex, roughness: 1, metalness: 1, roughnessMap: this.shineTex, metalnessMap: this.shineTex, envMapIntensity: 1.2, color: 0xcfcfcf }));   // a touch darker so stitches, stickers and doodles keep their real colours under the bright light
     fr.position.set(0, H / 2, front + (fluffy ? .3 : 0)); fr.receiveShadow = true; g.add(fr); this.front = fr;
     // the lid swings from its back edge
     this.lidPivot = new THREE.Group(); this.lidPivot.position.set(0, H - .02, -LW / 2); g.add(this.lidPivot);
@@ -125,15 +138,16 @@ export class GiftScene {
     const knot = new THREE.Mesh(new THREE.SphereGeometry(.21, 32, 24), this.ribM); knot.scale.set(1.05, .85, 1); knot.position.y = .08; knot.castShadow = st !== 'glass'; fur(knot); bow.add(knot);
     this.paint();
   }
-  paint() { const c = this.frontTex.image; paintFront(c.getContext('2d'), this.boxCol, this.theme, this.strokes); this.frontTex.needsUpdate = true; }
+  paint() { this.dirty = false; paintFront(this.frontTex.image.getContext('2d'), this.boxCol, this.theme, this.strokes, this.decor); paintShine(this.shineTex.image.getContext('2d'), this.decor); this.frontTex.needsUpdate = this.shineTex.needsUpdate = true; }
 
   setBoxStyle(st) { st = ['clay', 'glass', 'fluffy'].includes(st) ? st : 'clay'; if (st === this.boxStyle) return; this.boxStyle = st; this.buildBox(); }
-  setBox({ box, rib, strokes }) {
+  setBox({ box, rib, strokes, decor }) {
+    if (decor) this.decor = decor;
     if (this.boxStyle !== 'clay' && ((box && box !== this.boxCol) || (rib && rib !== this.ribCol))) { if (box) this.boxCol = box; if (rib) this.ribCol = rib; if (strokes) this.strokes = strokes; this.buildBox(); return; }   // glass and fur are made per colour, so rebuild
     if (box) { this.boxCol = box; this.bodyM.material.color.set(box); this.lidM.material.color.set(box); this.innerM.material.color.set(darker(box, .62)); }
     if (rib) { this.ribCol = rib; this.ribM.color.set(rib); }
     if (strokes) this.strokes = strokes;
-    this.paint();
+    this.dirty = true;   // painted on the next frame, so a fast brush never paints twice a frame
   }
   // soft little beads drifting in the air (sparkles, snow or confetti, depending on the season)
   setTheme(id) {
@@ -197,7 +211,8 @@ export class GiftScene {
     // box: idle wobble while closed (it asks to be opened), squash when it pops
     const sq = this.squash.step(dt);
     let wob = 0, hop = 0;
-    if (this.state === 'closed') { const c = t % 2.8; if (c < .9) { const e = Math.sin(c / .9 * Math.PI); wob = Math.sin(c * 22) * .07 * e; hop = e * .13; } }
+    if (this.dirty) this.paint();
+    if (this.state === 'closed' && !this.onPaint) { const c = t % 2.8; if (c < .9) { const e = Math.sin(c / .9 * Math.PI); wob = Math.sin(c * 22) * .07 * e; hop = e * .13; } }
     this.boxG.rotation.z = wob; this.boxG.position.y = Math.max(0, hop);
     this.boxG.scale.set(1 - sq * .08, 1 + sq * .14, 1 - sq * .08);
     this.lidPivot.rotation.x = this.lid.step(dt);
