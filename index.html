@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gift box — send a little friend with your voice</title>
+  <meta name="description" content="Pick a soft 3D friend, decorate a gift box, record your voice, and send it as a link.">
+  <link rel="stylesheet" href="fonts/fonts-local.css">
+  <link rel="stylesheet" href="css/gift.css">
+  <link rel="preload" href="fonts/BricolageGrotesque-800.woff2" as="font" type="font/woff2" crossorigin>
+  <script type="importmap">{ "imports": { "three": "./lib/three.module.min.js" } }</script>
+</head>
+<body data-mode="make">
+  <main class="app">
+    <section class="stage" id="stage" aria-label="Your gift box">
+      <canvas id="c" aria-label="A gift box with a character inside"></canvas>
+      <div class="tag" id="tag" hidden></div>
+      <div class="cap">a familiar voice</div>
+      <div class="hint" id="hint">tap the box to open it</div>
+      <div class="bubble" id="bubble" hidden></div>
+      <div class="viewer-bar" id="viewerBar" hidden>
+        <button class="btn" id="replay" type="button">↻ Hear it again</button>
+        <a class="btn ghost" id="makeOwn" href="./">Make one for a friend</a>
+      </div>
+      
+    </section>
+
+    <aside class="panel" id="panel">
+      <header class="panel-head">
+        <div class="titleblock"><div class="giftag">a familiar voice</div>
+        <h1><span>Gift box</span></h1></div>
+        <p class="lede">Some voices feel like home. Pick a little friend, dress up a gift box, and say a few words in your own voice. When your person opens it, a familiar voice is waiting inside.</p>
+      </header>
+
+      <nav class="tabs" id="tabs" role="tablist">
+        <button role="tab" data-tab="char" class="on" type="button">Friend</button>
+        <button role="tab" data-tab="box" type="button">Box</button>
+        <button role="tab" data-tab="draw" type="button">Doodle</button>
+        <button role="tab" data-tab="say" type="button">Voice</button>
+        <button role="tab" data-tab="send" type="button">Send</button>
+      </nav>
+
+      <div class="pane on" id="pane-char">
+        <h2>Who's hiding inside?</h2>
+        <p class="note stylenote">What should it be made of?</p>
+        <div class="chips" id="styles"></div>
+        <div class="chars" id="chars"></div>
+        <button class="sk-open" id="skOpen" type="button">Or draw your own friend</button>
+        <div id="sketchBox" hidden>
+          <p class="note">Draw anything: a monster, your pet, a doodle. Close the shape, and it gets puffed up into a soft toy.</p>
+          <div class="taped"><canvas id="skpad" width="512" height="512"></canvas></div>
+          <div class="tools"><div class="swatches" id="skPens"></div><div class="sizes" id="skSizes"></div><button class="btn small ghost" id="skUndo" type="button">Undo</button><button class="btn small ghost" id="skClear" type="button">Clear</button></div>
+          <h2>Body colour</h2><div class="swatches" id="skFills"></div>
+          <div class="rec"><button class="btn" id="skMake" type="button">✨ Puff it up</button><span class="note" id="skNote"></span></div>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-box">
+        <h2>Box</h2>
+        <p class="note stylenote">What should it be made of?</p>
+        <div class="chips" id="boxStyles"></div>
+        <h2>Box colour</h2>
+        <div class="swatches" id="boxCols"></div>
+        <p class="note mixnote">or mix your own, slide through the colours:</p>
+        <div class="grad" id="boxGrad"><canvas width="480" height="120"></canvas><i class="dot" hidden></i></div>
+        <h2>Ribbon</h2>
+        <div class="swatches" id="ribCols"></div>
+        <div class="grad" id="ribGrad"><canvas width="480" height="120"></canvas><i class="dot" hidden></i></div>
+      </div>
+
+      <div class="pane" id="pane-draw">
+        <h2>Scribble on the front</h2>
+        <div class="taped"><canvas id="pad" width="512" height="320"></canvas></div>
+        <div class="tools">
+          <div class="swatches" id="pens"></div>
+          <div class="sizes" id="sizes"></div>
+          <button class="btn small ghost" id="undo" type="button">Undo</button>
+          <button class="btn small ghost" id="clear" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-say">
+        <h2>Say it in your own voice</h2>
+        <p class="note">Say it out loud. Your friend will speak your voice when the box opens. Up to 10 seconds keeps the link short enough to send anywhere.</p>
+        <div class="rec">
+          <button class="btn" id="rec" type="button">● Record</button>
+          <span id="recInfo">no voice yet</span>
+        </div>
+        <div class="rec" id="recAfter" hidden>
+          <button class="btn small ghost" id="recPlay" type="button">▶ Listen</button>
+          <button class="btn small ghost" id="recDel" type="button">Delete</button>
+        </div>
+        <h2>Names <i style="font-style:normal;color:var(--soft)">(optional)</i></h2>
+        <div class="row">
+          <label>For<input id="to" maxlength="24" placeholder="Jay" autocomplete="off"></label>
+          <label>From<input id="from" maxlength="24" placeholder="Naomi" autocomplete="off"></label>
+        </div>
+      </div>
+
+      <div class="pane" id="pane-send">
+        <h2>Your link</h2>
+        <p class="note">Anyone with this link can open the box. The whole gift lives inside the link, so nothing is stored anywhere.</p>
+        <textarea id="link" rows="4" readonly></textarea>
+        <div class="meter" id="meter" title="How long the link is"><i></i></div>
+        <p class="note" id="linkInfo"></p>
+        <div class="rec">
+          <button class="btn" id="copy" type="button">Copy link</button>
+          <button class="btn ghost" id="share" type="button" hidden>Share…</button>
+        </div>
+        <h2>Link too long?</h2>
+        <p class="note">Make it smaller. This squeezes your voice a little more and tidies up the doodles. It still sounds like you, just slightly less crisp.</p>
+        <div class="rec">
+          <button class="btn ghost" id="shrink" type="button">Make the link smaller</button>
+          <span class="note" id="shrinkInfo"></span>
+        </div>
+      </div>
+    </aside>
+  </main>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
