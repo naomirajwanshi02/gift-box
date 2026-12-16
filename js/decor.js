@@ -138,7 +138,7 @@ function glitter(ctx, item, gi, k, ky, shine) {
     const a = R() * 6.283, d = r * Math.sqrt(R()), x = (cx + Math.cos(a) * d) * k, y = (cy + Math.sin(a) * d) * ky, s = (.55 + R() * .9) * k, tone = R(), hue = R();
     if (shine) { ctx.fillStyle = tone > .25 ? 'rgb(0,35,240)' : 'rgb(0,90,180)'; ctx.fillRect(x - s / 2, y - s / 2, s, s); return; }
     ctx.fillStyle = base === 'holo' ? `hsl(${hue * 360},90%,${62 + tone * 20}%)` : tone > .8 ? '#ffffff' : shade(base, .7 + tone * .55);
-    ctx.save(); ctx.translate(x, y); ctx.rotate(hue * 3); ctx.fillRect(-s / 2, -s / 2, s, s * (.6 + tone * .5)); ctx.restore();
+    const ca = Math.cos(hue * 3), sa = Math.sin(hue * 3); ctx.setTransform(ca, sa, -sa, ca, x, y); ctx.fillRect(-s / 2, -s / 2, s, s * (.6 + tone * .5)); ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (tone > .985) {   // now and then a little four-point twinkle
       const q = s * 2.6; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(x, y - q); ctx.lineTo(x + q * .18, y); ctx.lineTo(x, y + q); ctx.lineTo(x - q * .18, y); ctx.fill(); ctx.beginPath(); ctx.moveTo(x - q, y); ctx.lineTo(x, y + q * .18); ctx.lineTo(x + q, y); ctx.lineTo(x, y - q * .18); ctx.fill();
     }
@@ -151,11 +151,12 @@ function glitter(ctx, item, gi, k, ky, shine) {
 }
 
 /* ---------- painting it all ---------- */
-export function drawDecor(ctx, dc, shine = false) {
+export function drawDecor(ctx, dc, shine = false, from = 0) {
   if (!dc || !dc.length) return;
   const W = ctx.canvas.width, H = ctx.canvas.height, k = W / GW, ky = H / GH;
-  for (const it of dc) if (it[0] === 'p') { const { cells, x0, y0, c } = patternCells(it[2], THREADS[it[1]] || THREADS[0]); stitchGrid(ctx, cells, x0, y0, c, k, shine); }
+  for (let i = from; i < dc.length; i++) { const it = dc[i]; if (it[0] === 'p') { const { cells, x0, y0, c } = patternCells(it[2], THREADS[it[1]] || THREADS[0]); stitchGrid(ctx, cells, x0, y0, c, k, shine); } }
   dc.forEach((it, gi) => {
+    if (gi < from) return;
     if (it[0] === 'g') glitter(ctx, it, gi, k, ky, shine);
     else if (it[0] === 't') {
       const w = cleanWord(it[4]); if (!w) return; const c = Math.min(3.6, 236 / (w.length * 6));

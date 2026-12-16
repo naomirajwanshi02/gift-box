@@ -64,17 +64,17 @@ export class GiftScene {
   constructor(canvas) {
     this.canvas = canvas;
     this.r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: false });
-    this.r.setPixelRatio(Math.min(SMALL ? 1.75 : 2, devicePixelRatio || 1)); this.r.outputColorSpace = THREE.SRGBColorSpace;
+    this.r.setPixelRatio(Math.min(SMALL ? 1.5 : 1.75, devicePixelRatio || 1)); this.r.outputColorSpace = THREE.SRGBColorSpace;
     setUploader(t => this.r.initTexture(t));
     if ('transmissionResolutionScale' in this.r) this.r.transmissionResolutionScale = SMALL ? .5 : .75;   // glass sees a smaller copy of the scene: cheaper, and still reads as glass
     this.scene = new THREE.Scene();
     this.cam = new THREE.PerspectiveCamera(32, 1, .1, 100);
     this.r.toneMapping = THREE.NoToneMapping;   // clay colours stay clean and saturated
-    this.r.shadowMap.enabled = true; this.r.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.r.shadowMap.enabled = true; this.r.shadowMap.type = THREE.PCFShadowMap;
     this.scene.environment = makeEnv(this.r);
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#ffe6ea', .6));
     const key = new THREE.DirectionalLight('#fff4e6', 1.35); key.position.set(2.5, 9, 5); key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -7, right: 7, top: 9, bottom: -7, near: 1, far: 24 }); key.shadow.bias = -.0006; key.shadow.normalBias = .03; key.shadow.radius = 8;
+    key.shadow.mapSize.set(SMALL ? 512 : 1024, SMALL ? 512 : 1024); Object.assign(key.shadow.camera, { left: -7, right: 7, top: 9, bottom: -7, near: 1, far: 24 }); key.shadow.bias = -.0006; key.shadow.normalBias = .03; key.shadow.radius = 8;
     this.scene.add(key);
     const gp = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.ShadowMaterial({ opacity: .14 })); gp.rotation.x = -Math.PI / 2; gp.receiveShadow = true; this.scene.add(gp);
     const rim = new THREE.DirectionalLight('#ffffff', .5); rim.position.set(-4, 3, -3); this.scene.add(rim);
@@ -138,7 +138,17 @@ export class GiftScene {
     const knot = new THREE.Mesh(new THREE.SphereGeometry(.21, 32, 24), this.ribM); knot.scale.set(1.05, .85, 1); knot.position.y = .08; knot.castShadow = st !== 'glass'; fur(knot); bow.add(knot);
     this.paint();
   }
-  paint() { this.dirty = false; paintFront(this.frontTex.image.getContext('2d'), this.boxCol, this.theme, this.strokes, this.decor); paintShine(this.shineTex.image.getContext('2d'), this.decor); this.frontTex.needsUpdate = this.shineTex.needsUpdate = true; }
+  paint() {
+    this.dirty = false; this.paintedAt = this.t;
+    const d = this.decor || [], n = d.length, F = this.frontTex.image.getContext('2d'), Sh = this.shineTex.image.getContext('2d');
+    if (n && d[n - 1][0] !== 'p') {   // the item being added right now goes on top of a saved picture of the rest
+      const rest = d.slice(0, -1), sig = this.boxCol + '|' + this.theme.id + '|' + JSON.stringify(this.strokes) + '|' + JSON.stringify(rest);
+      if (!this.base || this.base.w !== F.canvas.width) { const mk = () => Object.assign(document.createElement('canvas'), { width: F.canvas.width, height: F.canvas.height }).getContext('2d'); this.base = { f: mk(), s: mk(), w: F.canvas.width }; this.baseSig = null; }
+      if (sig !== this.baseSig) { this.baseSig = sig; paintFront(this.base.f, this.boxCol, this.theme, this.strokes, rest); paintShine(this.base.s, rest); }
+      F.drawImage(this.base.f.canvas, 0, 0); Sh.drawImage(this.base.s.canvas, 0, 0); drawDecor(F, d, false, n - 1); drawDecor(Sh, d, true, n - 1);
+    } else { paintFront(F, this.boxCol, this.theme, this.strokes, d); paintShine(Sh, d); }
+    this.frontTex.needsUpdate = this.shineTex.needsUpdate = true;
+  }
 
   setBoxStyle(st) { st = ['clay', 'glass', 'fluffy'].includes(st) ? st : 'clay'; if (st === this.boxStyle) return; this.boxStyle = st; this.buildBox(); }
   setBox({ box, rib, strokes, decor }) {
@@ -211,7 +221,7 @@ export class GiftScene {
     // box: idle wobble while closed (it asks to be opened), squash when it pops
     const sq = this.squash.step(dt);
     let wob = 0, hop = 0;
-    if (this.dirty) this.paint();
+    if (this.dirty && (!this.painting || this.t - (this.paintedAt || 0) > .033)) this.paint();   // while a finger paints, the 3D box catches up about 30 times a second
     if (this.state === 'closed' && !this.onPaint) { const c = t % 2.8; if (c < .9) { const e = Math.sin(c / .9 * Math.PI); wob = Math.sin(c * 22) * .07 * e; hop = e * .13; } }
     this.boxG.rotation.z = wob; this.boxG.position.y = Math.max(0, hop);
     this.boxG.scale.set(1 - sq * .08, 1 + sq * .14, 1 - sq * .08);
@@ -262,15 +272,18 @@ export class GiftScene {
 }
 
 // small pictures of each character for the picker
+const READY = ['gbear', 'jelly', 'star', 'gbunny', 'duck', 'bunny', 'squirrel'];   // drawn once ahead of time, so switching style never freezes the page
 export function makeThumbs(size = 168, style = 'clay') {
+  const defs = CHARS.filter(d => d.style === style), out = {};
+  for (const def of defs) { if (def.sprite) out[def.id] = spriteUrl(def.sprite); else if (READY.includes(def.id)) out[def.id] = new URL('../thumbs/' + def.id + '.webp', import.meta.url).href; }
+  if (defs.every(d => out[d.id])) return out;
   const c = document.createElement('canvas'); c.width = c.height = size;
   const r = new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setSize(size, size, false); r.outputColorSpace = THREE.SRGBColorSpace;
   r.toneMapping = THREE.NoToneMapping;
   const s = new THREE.Scene(); s.environment = makeEnv(r); s.add(new THREE.HemisphereLight('#fff', '#ffe6ea', .6)); const d = new THREE.DirectionalLight('#fff4e6', 1.25); d.position.set(3, 5, 5); s.add(d);
   const cam = new THREE.PerspectiveCamera(30, 1, .1, 50); cam.position.set(0, 2.7, 10.4); cam.lookAt(0, 1.95, 0);
-  const out = {};
-  for (const def of CHARS.filter(d => d.style === style)) {
-    if (def.sprite) { out[def.id] = spriteUrl(def.sprite); continue; }   // the Blender render is its own picture
+  for (const def of defs) {
+    if (out[def.id]) continue;   // the Blender render is its own picture
     const ch = buildCharacter(def); ch.rotation.y = def.turn ?? -.42; s.add(ch); r.render(s, cam); out[def.id] = c.toDataURL('image/png'); s.remove(ch);
   }
   r.dispose(); r.forceContextLoss(); return out;

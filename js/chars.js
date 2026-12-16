@@ -71,19 +71,21 @@ let FURTEX = null;
 function furTex() {
   const cv = document.createElement('canvas'); cv.width = cv.height = 512; const x = cv.getContext('2d');
   x.fillStyle = '#000'; x.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 70000; i++) { const v = 110 + Math.random() * 145 | 0; x.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; x.fillRect(Math.random() * 512, Math.random() * 512, 1 + Math.random(), 1 + Math.random()); }   // thousands of fine hairs
+  const im = x.getImageData(0, 0, 512, 512), px = im.data;
+  for (let i = 0; i < 70000; i++) { const v = 110 + Math.random() * 145 | 0, p = ((Math.random() * 512 | 0) + (Math.random() * 512 | 0) * 512) * 4; px[p] = px[p + 1] = px[p + 2] = v; }   // thousands of fine hairs
+  x.putImageData(im, 0, 0);
   const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 5); t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; return t;   // no mipmaps, or the fuzz blurs away
 }
 // phones and tablets get fewer fur layers (each layer redraws the whole friend)
 export const SMALL = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 820;
-const FURN = SMALL ? 12 : 22, FURLEN = .3, FURMATS = {};
+const FURN = SMALL ? 8 : 14, FURLEN = .3, FURMATS = {};
 function furShells(m, color) {
   FURTEX = FURTEX || furTex();
   for (let i = 1; i <= FURN; i++) {
     const key = color + '|' + i;
     if (!FURMATS[key]) {
       const k = i / FURN, off = (k * FURLEN).toFixed(4);
-      const mt = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color).multiplyScalar(.62 + .4 * k).lerp(WHITE, .28 * k * k), alphaMap: FURTEX, alphaTest: .1 + .82 * Math.pow(k, .9), roughness: 1, sheen: 1, sheenColor: new THREE.Color(color).lerp(WHITE, .6), sheenRoughness: .5 });
+      const mt = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(.62 + .4 * k).lerp(WHITE, .28 * k * k), alphaMap: FURTEX, alphaTest: .1 + .82 * Math.pow(k, .9), roughness: 1, metalness: 0 });   // plain soft light: the fuzz is many layers, so each must be cheap
       mt.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed += normal * ' + off + '; transformed.y -= ' + (k * k * .07).toFixed(4) + ';'); };
       mt.customProgramCacheKey = () => 'fur' + i;
       FURMATS[key] = mt;
@@ -109,15 +111,16 @@ export function makeEnv(renderer) {
 const DARK = '#2b2026';
 const SPH = new THREE.SphereGeometry(1, 32, 22);
 function ball(parent, color, r, x, y, z, sx = 1, sy = 1, sz = 1, m) {
-  const msh = new THREE.Mesh(new THREE.SphereGeometry(r, 44, 30), m || mat(color));
+  const fz = !m && furry() && r * Math.max(sx, sy, sz) >= .17;   // under fur a simpler ball looks the same, and each fur layer redraws it
+  const msh = new THREE.Mesh(fz ? new THREE.SphereGeometry(r, 24, 16) : new THREE.SphereGeometry(r, 44, 30), m || mat(color));
   msh.position.set(x, y, z); msh.scale.set(sx, sy, sz); parent.add(msh);
-  if (!m && furry() && r * Math.max(sx, sy, sz) >= .17) furShells(msh, color);
+  if (fz) furShells(msh, color);
   return msh;
 }
 // a rounded teardrop: wide at the base, a soft round tip (nothing sharp)
 function drop(parent, color, r, h, x, y, z, rx = 0, rz = 0, m) {
   const pts = []; for (let i = 0; i <= 18; i++) { const u = i / 18; pts.push(new THREE.Vector2(r * Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)) * (1.1 - .6 * u), (u - .5) * h)); }
-  const msh = new THREE.Mesh(new THREE.LatheGeometry(pts, 32), m || mat(color));
+  const msh = new THREE.Mesh(new THREE.LatheGeometry(pts, !m && furry() && r >= .17 ? 20 : 32), m || mat(color));
   msh.position.set(x, y, z); msh.rotation.set(rx, 0, rz); parent.add(msh);
   if (!m && furry() && r >= .17) furShells(msh, color);
   return msh;
